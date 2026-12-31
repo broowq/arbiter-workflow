@@ -10,9 +10,12 @@ private let usage = """
 Usage:
   arbiter-workflow validate <file>
   arbiter-workflow plan <file>
+  arbiter-workflow explain <file>
   arbiter-workflow --help
 
 Plan prints the first runnable batch as JSON without running jobs.
+Explain prints that batch and a decision for each job in a fresh plan.
+Explain JSON output is limited to 16 MiB.
 Input must be a regular local UTF-8 JSON file (maximum 16 MiB).
 Exit codes: 0 success, 2 usage, 3 invalid plan or JSON, 4 I/O.
 """
@@ -99,7 +102,7 @@ if arguments == ["--help"] || arguments == ["-h"] {
     exit(0)
 }
 
-guard arguments.count == 2, ["validate", "plan"].contains(arguments[0]) else {
+guard arguments.count == 2, ["validate", "plan", "explain"].contains(arguments[0]) else {
     reject(usage, status: 2)
 }
 
@@ -121,6 +124,20 @@ do {
 if arguments[0] == "validate" {
     let jobs = plan.scopes.reduce(0) { $0 + $1.tasks.count }
     print("Valid workflow: \(plan.scopes.count) scopes, \(jobs) jobs, parallel limit \(plan.maxParallel).")
+} else if arguments[0] == "explain" {
+    let report: AdmissionReport
+    do { report = try workflow.explain() }
+    catch { reject("Invalid workflow. \(display(error.localizedDescription))", status: 3) }
+    do {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var output = try encoder.encode(report)
+        guard output.count < 16 * 1024 * 1024 else {
+            reject("Output error. Explain JSON exceeds 16 MiB.", status: 4)
+        }
+        output.append(10)
+        try FileHandle.standardOutput.write(contentsOf: output)
+    } catch { reject("Output error. \(error.localizedDescription)", status: 4) }
 } else {
     let output: DryRun
     do { output = try DryRun(jobs: workflow.nextJobs()) }

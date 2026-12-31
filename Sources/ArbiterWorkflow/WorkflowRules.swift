@@ -235,33 +235,7 @@ public enum WorkflowRules {
     /// Lists the queued jobs that can be admitted together under the current global limit.
     /// Throws a WorkflowStateMapError when the given job states contradict workflow history.
     public static func nextJobs(in plan: WorkflowPlan, states: [JobID: TaskState]) throws -> [JobID] {
-        try validate(plan)
-        let expected = Set(plan.scopes.flatMap { scope in scope.tasks.map { scope.job($0.id) } })
-        guard expected == Set(states.keys) else { throw WorkflowValidationError.stateSetMismatch }
-
-        let occupied = try validateHistory(in: plan, states: states)
-        let capacity = plan.maxParallel - occupied
-        guard capacity > 0 else { return [] }
-
-        var candidates: [(id: JobID, priority: Int)] = []
-        for scope in plan.scopes {
-            guard !scope.tasks.contains(where: { states[scope.job($0.id)] == .needsReview }) else { continue }
-            let unfinished = scope.tasks.filter {
-                let state = states[scope.job($0.id)]
-                return state != .integrated && state != .cancelled
-            }
-            guard let currentWave = unfinished.map(\.wave).min() else { continue }
-            for task in unfinished where task.wave == currentWave {
-                let id = scope.job(task.id)
-                if states[id] == .queued && task.dependencies.allSatisfy({ states[scope.job($0)] == .integrated }) {
-                    candidates.append((id, task.priority))
-                }
-            }
-        }
-        candidates.sort { lhs, rhs in
-            lhs.priority == rhs.priority ? lhs.id < rhs.id : lhs.priority > rhs.priority
-        }
-        return candidates.prefix(capacity).map(\.id)
+        try evaluateAdmission(in: plan, states: states, includeDecisions: false).jobs
     }
 
     /// Checks the history of a validated plan with complete job coverage.

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "maxParallel": 2,
+  "scopes": [
+    {
+      "project": "compiler",
+      "goal": "release",
+      "tasks": [
+        {"id": "parse", "priority": 80},
+        {"id": "lint", "priority": 40, "dependencies": ["parse"]},
+        {"id": "test", "priority": 60, "dependencies": ["parse"]},
+        {"id": "package", "priority": 100, "dependencies": ["lint", "test"]}
+      ]
+    }
+  ]
+}

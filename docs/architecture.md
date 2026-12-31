@@ -30,16 +30,38 @@ Use `StrictJSON.decode` at input boundaries. It checks UTF-8, JSON syntax, objec
 
 `JobID` stores three separate values. A task named `test` in one scope cannot satisfy or cancel `test` in another. Input ordering does not break ties. `WorkflowRules.nextJobs(in:states:)` requires a complete map keyed by the plan's jobs. Use `Workflow.restore` to validate persisted state.
 
+## Admission reports
+
+`WorkflowRules.explain(in:states:)` and `WorkflowRules.nextJobs(in:states:)` use the same validation, eligibility checks and ranking. `Workflow.explain()` passes the workflow's current states to those rules. The CLI command `explain` always starts from a fresh plan. Neither form starts work, issues an attempt token or writes a checkpoint.
+
+An `AdmissionReport` has `dryRun: true`, the global `maxParallel`, the number of `occupied` slots and `availableSlots` before selection. It also contains the ordered batch in `jobs` and one entry per job in `decisions`. Both arrays use descending priority, then ascending project, goal and task. Filtering decisions by `selected` and taking their IDs yields exactly `jobs`. A blocked job can appear before the first selected job.
+
+Each decision carries the structured `id`, `state`, `priority`, `wave` and a single `reason`. The first matching row wins. Optional details are omitted when they do not apply.
+
+| Condition in precedence order | Reason | Additional fields |
+| --- | --- | --- |
+| Job is no longer queued | `running`, `needsReview`, `integrated` or `cancelled`, matching the state | None |
+| Another job in the scope needs review | `scopeReview` | None |
+| A lower wave is unfinished in the scope | `waitingForWave` | `blockingWave` is the earliest unfinished wave |
+| Some direct prerequisites are still outstanding | `waitingForDependencies` | `unmetCount` is the exact count. `waitingOn` lists the first three unmet task IDs in ascending order, or all if fewer. These IDs belong to the same project and goal. |
+| Eligible and within the available slots | `selected` | `rank` |
+| Eligible but all slots were already occupied | `capacity` | `rank` |
+| Eligible but other jobs took the available slots | `priorityCutoff` | `rank`, including ties broken by ID |
+
+Rank starts at one and counts only eligible jobs across all scopes. With a fresh CLI plan there are no running or review jobs, so an eligible job outside the first batch has reason `priorityCutoff`. Use the library to inspect occupied slots or cancelled work.
+
+The evaluator scans dependencies and retains at most three blocker IDs per decision. Sorting a full report costs O(n log n) for n jobs. The report size grows linearly with the job count, even for a dense graph. The CLI encodes a compact JSON object with sorted keys and a trailing newline. It rejects output larger than 16 MiB before writing it, with exit code 4.
+
 ## State validation
 
-`WorkflowRules.nextJobs(in:states:)` validates the plan first. Missing or extra job IDs still throw `WorkflowValidationError.stateSetMismatch`. The scheduler and checkpoint reader then apply the same rules to a complete map, before checking for free slots or converting interrupted jobs to review.
+Both public scheduling methods validate the plan first. Missing or extra job IDs still throw `WorkflowValidationError.stateSetMismatch`. The scheduler and checkpoint reader then apply the same rules to a complete map, before checking for free slots or converting interrupted jobs to review.
 
 | Condition | Required behavior |
 | --- | --- |
 | A scope contains a cancelled job | Every other job in that scope must be cancelled or integrated. Earlier results are retained. |
 | A scope contains work awaiting review | More jobs may await review there, but none may be running in that scope. Other scopes can run. |
 | A job is running, awaiting review or integrated | All of its dependencies and all jobs in lower waves of its own scope must be integrated. A cancelled job does not satisfy this rule. |
-| Occupied slots | Each running or review job occupies one global slot. Exactly `maxParallel` is valid and returns `[]`. Exceeding it is an error. |
+| Occupied slots | Each running or review job occupies one global slot. Exactly `maxParallel` is valid and yields an empty batch. Exceeding it is an error. |
 
 For a plan with two independent tasks in the same scope and a limit of one, `[a: .running, b: .queued]` has no free slot. Both `[a: .running, b: .running]` and `[a: .cancelled, b: .queued]` are inconsistent. The public scheduler throws `WorkflowStateMapError` on these contradictions. Checkpoint restoration continues to report `WorkflowStateError.invalidCheckpoint` for the same contradictions. A map alone cannot verify attempt receipts or authenticate its history.
 
