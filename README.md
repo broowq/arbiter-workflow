@@ -65,7 +65,7 @@ Both commands take one regular local UTF-8 JSON file up to 16 MiB. The CLI rejec
 Add this dependency to the `dependencies` array in your `Package.swift`.
 
 ```swift
-.package(url: "https://github.com/broowq/arbiter-workflow.git", from: "0.1.0")
+.package(url: "https://github.com/broowq/arbiter-workflow.git", from: "0.1.1")
 ```
 
 Add `.product(name: "ArbiterWorkflow", package: "arbiter-workflow")` to your target’s dependencies. If you rely on the state checks below, make sure your resolved version is at least 0.1.1. For a local checkout, use `.package(path: "../arbiter-workflow")` instead of the remote dependency.
