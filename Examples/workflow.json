@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "maxParallel": 2,
+  "scopes": [
+    {
+      "project": "docs",
+      "goal": "guide",
+      "tasks": [
+        {"id": "draft", "priority": 50},
+        {"id": "review", "dependencies": ["draft"], "wave": 1}
+      ]
+    },
+    {
+      "project": "build",
+      "goal": "package",
+      "tasks": [
+        {"id": "compile", "priority": 90},
+        {"id": "package", "dependencies": ["compile"], "wave": 1}
+      ]
+    }
+  ]
+}

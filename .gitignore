@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcuserstate
+*.checkpoint.json
+.env
+.env.*

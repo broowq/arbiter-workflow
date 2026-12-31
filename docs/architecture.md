@@ -1,0 +1,59 @@
+# Workflow and checkpoint contract
+
+## What the library owns
+
+`WorkflowPlan` describes a graph. `WorkflowRules` validates that graph and computes admission order. `Workflow` owns the current state and the attempt attached to each started job. The CLI loads a new workflow to answer a single question about a plan. It has no executor or checkpoint-writing command.
+
+A host application owns persistence timing, scheduling calls and any external work. Keep one authoritative workflow instance per checkpoint. A Swift value can be copied, so serialize changes in the host, for example in an actor. Two writers using different copies can overwrite one another.
+
+## Plan format, version 1
+
+| Field | Contract |
+| --- | --- |
+| `version` | Required integer 1 |
+| `maxParallel` | Global limit from 1 to 64 |
+| `scopes` | Nonempty array of unique project and goal pairs |
+| `project`, `goal`, task `id` | Case-sensitive, 1–128 ASCII letters, digits, dots, underscores or hyphens |
+| `tasks` | Nonempty per scope, at most 10,000 total |
+| `dependencies` | Distinct task IDs within this scope, default `[]` |
+| `priority` | 0–100, default 0 |
+| `wave` | 0–10,000, default 0 |
+
+Use `StrictJSON.decode` at input boundaries. It checks UTF-8, JSON syntax, object key uniqueness after decoding escapes, and a nesting limit of 128. Typed decoding rejects unknown fields. Calling `JSONDecoder` directly skips the duplicate key check. Constructing a `Workflow` validates the decoded plan.
+
+## Scheduling
+
+1. Build an index per scope. Reject missing prerequisites and edges pointing to later waves. Count unresolved edges, remove ready vertices iteratively and reject any remaining cycle.
+2. Count running jobs and jobs awaiting review across the entire plan. Both reserve slots.
+3. Skip scopes that need review. In each other scope, find the earliest wave with unfinished work. Only queued jobs in that wave with all prerequisites integrated are eligible.
+4. Sort by descending priority, then ascending project, goal and task. Return a prefix that fits the remaining slots. A job already running keeps its slot.
+
+`JobID` stores three separate values. A task named `test` in one scope cannot satisfy or cancel `test` in another. Input ordering does not break ties. `WorkflowRules.nextJobs(in:states:)` requires a complete map keyed by the plan's jobs. Use `Workflow.restore` to validate persisted state.
+
+## State transitions
+
+| Operation | Required state | Result |
+| --- | --- | --- |
+| `start` | Queued and in the current batch | Running with a new UUID |
+| `integrate` | Running with matching attempt | Integrated, returns true |
+| Repeat `integrate` | Integrated with the same attempt | Unchanged, returns false |
+| `cancel(project:goal:)` | Existing scope without unresolved work | Queued and running jobs cancelled, their attempts invalidated |
+| Restore | Running in saved state | Needs review, original attempt retained |
+| `resolve(_:as: .integrated)` | Needs review, effect confirmed | Integrated with the same receipt |
+| `resolve(_:as: .retry)` | Needs review, effect confirmed absent | Queued, previous attempt invalidated |
+
+Integrated jobs remain integrated when their scope is cancelled. Cancelled jobs are terminal. Unknown scopes, stale attempts and invalid transitions throw. Cancellation changes local admission and receipt handling only. The caller must stop any external work it started.
+
+## Save and resume
+
+The version 1 checkpoint contains the full plan and one job record per ID, with its state and any attempt token. Task and receipt ordering is normalized for storage. Scope, task or dependency reordering is compatible. Changes to identity, edges, priority, wave or the concurrency limit invalidate the match. The reader checks the version, complete job coverage, token uniqueness, prerequisite and wave consistency, and capacity before returning a workflow.
+
+1. Choose a job from `nextJobs()`, call `start`, and save to a private local file before performing the effect. Stop if that save fails.
+2. Use the attempt token to correlate the work with the external result. After confirmation call `integrate` and save again before advancing dependents.
+3. After interruption restore with the expected plan. For each job in `.needsReview`, compare `attempt(for:)` with the host's records. An unknown outcome stays unresolved. Save an explicit decision before resuming.
+
+File replacement is atomic at the file level. There is no distributed lock, rollback detection, authentication or transaction spanning a checkpoint and an external effect. An old checkpoint can be internally valid. A caller that loses a save must reconcile the last durable attempt before doing more work.
+
+## Origin and scope
+
+This package implements scheduling behavior first used in Arbiter, including scoped identity, dependency eligibility, wave ordering and explicit review after interruption. The Swift types, JSON formats, tests and CLI were written for this package. The public graph limit, structured IDs and checkpoint format are specific to this library. It does not import the desktop application's data model, UI, agent integrations, assets or stored data. Its checkpoint is not an application backup.
