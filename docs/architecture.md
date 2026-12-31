@@ -30,6 +30,21 @@ Use `StrictJSON.decode` at input boundaries. It checks UTF-8, JSON syntax, objec
 
 `JobID` stores three separate values. A task named `test` in one scope cannot satisfy or cancel `test` in another. Input ordering does not break ties. `WorkflowRules.nextJobs(in:states:)` requires a complete map keyed by the plan's jobs. Use `Workflow.restore` to validate persisted state.
 
+## State validation
+
+`WorkflowRules.nextJobs(in:states:)` validates the plan first. Missing or extra job IDs still throw `WorkflowValidationError.stateSetMismatch`. The scheduler and checkpoint reader then apply the same rules to a complete map, before checking for free slots or converting interrupted jobs to review.
+
+| Condition | Required behavior |
+| --- | --- |
+| A scope contains a cancelled job | Every other job in that scope must be cancelled or integrated. Earlier results are retained. |
+| A scope contains work awaiting review | More jobs may await review there, but none may be running in that scope. Other scopes can run. |
+| A job is running, awaiting review or integrated | All of its dependencies and all jobs in lower waves of its own scope must be integrated. A cancelled job does not satisfy this rule. |
+| Occupied slots | Each running or review job occupies one global slot. Exactly `maxParallel` is valid and returns `[]`. Exceeding it is an error. |
+
+For a plan with two independent tasks in the same scope and a limit of one, `[a: .running, b: .queued]` has no free slot. Both `[a: .running, b: .running]` and `[a: .cancelled, b: .queued]` are inconsistent. The public scheduler throws `WorkflowStateMapError` on these contradictions. Checkpoint restoration continues to report `WorkflowStateError.invalidCheckpoint` for the same contradictions. A map alone cannot verify attempt receipts or authenticate its history.
+
+The state checks use indexed job lookups and linear passes over tasks and dependency edges. Sorting eligible jobs for the returned batch is a separate step.
+
 ## State transitions
 
 | Operation | Required state | Result |

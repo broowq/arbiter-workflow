@@ -179,6 +179,34 @@ public enum WorkflowValidationError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// An inconsistency in the states of an otherwise valid workflow plan.
+public enum WorkflowStateMapError: LocalizedError, Equatable, Sendable {
+    case mixedCancellation(project: String, goal: String)
+    case runningDuringReview(project: String, goal: String)
+    case unsatisfiedDependency(job: JobID, dependency: String)
+    case unfinishedEarlierWave(job: JobID, wave: Int)
+    case parallelLimitExceeded(occupied: Int, limit: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .mixedCancellation(project, goal):
+            return "Scope '\(project)/\(goal)' mixes cancelled jobs with queued, running, or unresolved jobs."
+        case let .runningDuringReview(project, goal):
+            return "Scope '\(project)/\(goal)' contains both running jobs and jobs awaiting review."
+        case let .unsatisfiedDependency(job, dependency):
+            return "Job '\(label(job))' advanced before prerequisite '\(dependency)' was integrated."
+        case let .unfinishedEarlierWave(job, wave):
+            return "Job '\(label(job))' advanced before all jobs in wave \(wave) were integrated."
+        case let .parallelLimitExceeded(occupied, limit):
+            return "\(occupied) running or unresolved jobs exceed the parallel limit of \(limit)."
+        }
+    }
+
+    private func label(_ id: JobID) -> String {
+        "\(id.project)/\(id.goal)/\(id.task)"
+    }
+}
+
 public enum WorkflowRules {
     public static func validate(_ plan: WorkflowPlan) throws {
         guard plan.version == 1 else { throw WorkflowValidationError.unsupportedVersion(plan.version) }
@@ -205,12 +233,13 @@ public enum WorkflowRules {
     }
 
     /// Lists the queued jobs that can be admitted together under the current global limit.
+    /// Throws a WorkflowStateMapError when the given job states contradict workflow history.
     public static func nextJobs(in plan: WorkflowPlan, states: [JobID: TaskState]) throws -> [JobID] {
         try validate(plan)
         let expected = Set(plan.scopes.flatMap { scope in scope.tasks.map { scope.job($0.id) } })
         guard expected == Set(states.keys) else { throw WorkflowValidationError.stateSetMismatch }
 
-        let occupied = states.values.filter { $0 == .running || $0 == .needsReview }.count
+        let occupied = try validateHistory(in: plan, states: states)
         let capacity = plan.maxParallel - occupied
         guard capacity > 0 else { return [] }
 
@@ -233,6 +262,57 @@ public enum WorkflowRules {
             lhs.priority == rhs.priority ? lhs.id < rhs.id : lhs.priority > rhs.priority
         }
         return candidates.prefix(capacity).map(\.id)
+    }
+
+    /// Checks the history of a validated plan with complete job coverage.
+    /// Returns the number of slots reserved by running and unresolved jobs.
+    static func validateHistory(in plan: WorkflowPlan, states: [JobID: TaskState]) throws -> Int {
+        var occupied = 0
+        for scope in plan.scopes {
+            var earliestUnintegratedWave: Int?
+            var hasCancellation = false
+            var hasUnfinished = false
+            var running = 0
+            var reviewing = 0
+            for task in scope.tasks {
+                guard let state = states[scope.job(task.id)] else {
+                    throw WorkflowValidationError.stateSetMismatch
+                }
+                if state != .integrated {
+                    earliestUnintegratedWave = min(earliestUnintegratedWave ?? task.wave, task.wave)
+                    if state == .cancelled {
+                        hasCancellation = true
+                    } else {
+                        hasUnfinished = true
+                    }
+                }
+                if state == .running { running += 1 }
+                if state == .needsReview { reviewing += 1 }
+            }
+            if hasCancellation && hasUnfinished {
+                throw WorkflowStateMapError.mixedCancellation(project: scope.project, goal: scope.goal)
+            }
+            if running > 0 && reviewing > 0 {
+                throw WorkflowStateMapError.runningDuringReview(project: scope.project, goal: scope.goal)
+            }
+            occupied += running + reviewing
+
+            for task in scope.tasks {
+                let job = scope.job(task.id)
+                let state = states[job]
+                guard state == .integrated || state == .running || state == .needsReview else { continue }
+                if let dependency = task.dependencies.first(where: { states[scope.job($0)] != .integrated }) {
+                    throw WorkflowStateMapError.unsatisfiedDependency(job: job, dependency: dependency)
+                }
+                if let wave = earliestUnintegratedWave, wave < task.wave {
+                    throw WorkflowStateMapError.unfinishedEarlierWave(job: job, wave: wave)
+                }
+            }
+        }
+        guard occupied <= plan.maxParallel else {
+            throw WorkflowStateMapError.parallelLimitExceeded(occupied: occupied, limit: plan.maxParallel)
+        }
+        return occupied
     }
 
     private struct ScopeKey: Hashable {

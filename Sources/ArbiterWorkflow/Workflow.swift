@@ -132,54 +132,27 @@ public struct Workflow: Sendable {
         guard records.count == workflow.states.count else {
             throw WorkflowStateError.invalidCheckpoint("Checkpoint is missing job records.")
         }
-        try checkHistory(records, against: plan)
+        do {
+            _ = try WorkflowRules.validateHistory(in: plan, states: records.mapValues(\.state))
+        } catch let error as WorkflowStateMapError {
+            let reason: String
+            switch error {
+            case .mixedCancellation:
+                reason = "A cancelled scope contains unfinished jobs."
+            case .runningDuringReview:
+                reason = "A scope with unresolved jobs cannot admit work."
+            case .unsatisfiedDependency, .unfinishedEarlierWave:
+                reason = "A job advanced before its dependencies or wave."
+            case .parallelLimitExceeded:
+                reason = "Parallelism limit exceeded."
+            }
+            throw WorkflowStateError.invalidCheckpoint(reason)
+        }
         for job in records.values {
             workflow.states[job.id] = job.state == .running ? .needsReview : job.state
             workflow.tokens[job.id] = job.token
         }
         return workflow
-    }
-
-    private static func checkHistory(_ records: [JobID: CheckpointJob], against plan: WorkflowPlan) throws {
-        var occupied = 0
-        for scope in plan.scopes {
-            func state(of task: String) -> TaskState {
-                records[JobID(project: scope.project, goal: scope.goal, task: task)]!.state
-            }
-            var earliestUnintegratedWave: Int?
-            var hasUnfinished = false
-            var hasCancellation = false
-            var running = 0
-            var reviewing = 0
-            for task in scope.tasks {
-                let current = state(of: task.id)
-                if current != .integrated {
-                    earliestUnintegratedWave = min(earliestUnintegratedWave ?? task.wave, task.wave)
-                    if current == .cancelled { hasCancellation = true }
-                    else { hasUnfinished = true }
-                }
-                if current == .running { running += 1 }
-                if current == .needsReview { reviewing += 1 }
-            }
-            if hasCancellation && hasUnfinished {
-                throw WorkflowStateError.invalidCheckpoint("A cancelled scope contains unfinished jobs.")
-            }
-            guard running == 0 || reviewing == 0 else {
-                throw WorkflowStateError.invalidCheckpoint("A scope with unresolved jobs cannot admit work.")
-            }
-            occupied += running + reviewing
-            for task in scope.tasks {
-                let current = state(of: task.id)
-                guard current != .queued && current != .cancelled else { continue }
-                guard task.dependencies.allSatisfy({ state(of: $0) == .integrated }),
-                      earliestUnintegratedWave.map({ task.wave <= $0 }) ?? true else {
-                    throw WorkflowStateError.invalidCheckpoint("A job advanced before its dependencies or wave.")
-                }
-            }
-        }
-        guard occupied <= plan.maxParallel else {
-            throw WorkflowStateError.invalidCheckpoint("Parallelism limit exceeded.")
-        }
     }
 
     private static func ordered(_ plan: WorkflowPlan) -> WorkflowPlan {

@@ -2,9 +2,9 @@
 
 Preview which jobs can start together, then record their progress in your own Swift application. The same scheduler powers the command line and the library. It makes no network requests and never executes a task.
 
-**Version 0.1.0** · [MIT License](LICENSE) · No third-party package dependencies
+**Version 0.1.1** · [MIT License](LICENSE) · No third-party package dependencies
 
-The package requires Swift 5.9 or later. It has been tested on macOS with Apple Silicon and Swift 6.4.4. The CI workflow includes Linux, but Linux has not yet been verified.
+The package requires Swift 5.9 or later. Version 0.1.0 passed CI on macOS 15 and Ubuntu 24.04. Version 0.1.1 has been tested locally on macOS with Apple Silicon and Swift 6.4.4.
 
 ## Try it
 
@@ -62,7 +62,21 @@ Both commands take one regular local UTF-8 JSON file up to 16 MiB. The CLI rejec
 
 ## Use the library
 
-In a sibling Swift package, add `.package(path: "../arbiter-workflow")` to the package dependencies and `.product(name: "ArbiterWorkflow", package: "arbiter-workflow")` to your target dependencies. The following program simulates one completed job in a new temporary directory.
+Add this dependency to the `dependencies` array in your `Package.swift`.
+
+```swift
+.package(url: "https://github.com/broowq/arbiter-workflow.git", from: "0.1.0")
+```
+
+Add `.product(name: "ArbiterWorkflow", package: "arbiter-workflow")` to your target’s dependencies. If you rely on the state checks below, make sure your resolved version is at least 0.1.1. For a local checkout, use `.package(path: "../arbiter-workflow")` instead of the remote dependency.
+
+### Plan from existing task states
+
+`WorkflowRules.nextJobs(in:states:)` checks that every job has a state and that the states agree with the workflow. For example, cancelling a goal closes all unfinished tasks in it. A map with one cancelled task and one queued sibling throws `WorkflowStateMapError`. A valid map with all slots occupied still returns an empty batch. See [state validation](docs/architecture.md#state-validation) for the full contract.
+
+### Save and resume
+
+The following program simulates one completed job in a new temporary directory.
 
 ```swift
 import ArbiterWorkflow
