@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2027-01-01
+
+- Added `arbiter-workflow status <plan.json> <checkpoint.json>` to inspect the next batch after restoring a saved workflow in memory. Interrupted jobs require review and reserve their slots. Independent work remains eligible.
+- Reused the library's checkpoint validator and admission report. The CLI reads each input once and omits attempt tokens from output and diagnostics.
+- Added a synthetic interrupted checkpoint and command-line tests. The public Swift API, version 1 file formats and existing scheduling commands are unchanged.
+
 ## 0.2.0 — 2026-12-31
 
 - Added `arbiter-workflow explain <file>` to show the first batch and one structured reason per job in a fresh plan.

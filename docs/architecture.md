@@ -2,7 +2,7 @@
 
 ## What the library owns
 
-`WorkflowPlan` describes a graph. `WorkflowRules` validates that graph and computes admission order. `Workflow` owns the current state and the attempt attached to each started job. The CLI loads a new workflow to answer a single question about a plan. It has no executor or checkpoint-writing command.
+`WorkflowPlan` describes a graph. `WorkflowRules` validates that graph and computes admission order. `Workflow` owns the current state and the attempt attached to each started job. The CLI inspects a fresh plan or a saved checkpoint. It has no executor or checkpoint-writing command.
 
 A host application owns persistence timing, scheduling calls and any external work. Keep one authoritative workflow instance per checkpoint. A Swift value can be copied, so serialize changes in the host, for example in an actor. Two writers using different copies can overwrite one another.
 
@@ -48,9 +48,22 @@ Each decision carries the structured `id`, `state`, `priority`, `wave` and a sin
 | Eligible but all slots were already occupied | `capacity` | `rank` |
 | Eligible but other jobs took the available slots | `priorityCutoff` | `rank`, including ties broken by ID |
 
-Rank starts at one and counts only eligible jobs across all scopes. With a fresh CLI plan there are no running or review jobs, so an eligible job outside the first batch has reason `priorityCutoff`. Use the library to inspect occupied slots or cancelled work.
+Rank starts at one and counts only eligible jobs across all scopes. With a fresh CLI plan there are no running or review jobs, so an eligible job outside the first batch has reason `priorityCutoff`. Use `status` or the library to inspect occupied slots or cancelled work.
 
 The evaluator scans dependencies and retains at most three blocker IDs per decision. Sorting a full report costs O(n log n) for n jobs. The report size grows linearly with the job count, even for a dense graph. The CLI encodes a compact JSON object with sorted keys and a trailing newline. It rejects output larger than 16 MiB before writing it, with exit code 4.
+
+## Checkpoint inspection
+
+`arbiter-workflow status <plan.json> <checkpoint.json>` computes the admission report that a host would see immediately after restore. A checkpoint records the last save. It cannot establish whether a process is alive or whether an external effect occurred.
+
+1. Read and validate the plan first. Read the checkpoint through a separate file descriptor. The CLI rejects nonregular files and final symlinks. It checks each size before reading, counts bytes during reading and checks size again on the open descriptor. Limits are inclusive, 16 MiB for the plan and 64 MiB for the checkpoint. A checkpoint embeds the plan, job states and receipts and can be larger than its input plan.
+2. Pass the exact bytes to the same restore logic used by `Workflow.restore(from:matching:)`. Both methods require a version 1 checkpoint. Scope, task and dependency order may differ. The plan version, global limit, scoped identities, dependencies, priority and wave must match. Invalid records, duplicate keys, inconsistent histories and mismatches fail before reporting. The file is never reopened for decoding.
+3. Convert saved `running` records to `needsReview` in memory. Each such job and each previously unresolved job reserves one slot. Other queued jobs in that scope show `scopeReview`. Unrelated scopes can still use free capacity. Integrated and cancelled jobs keep their states.
+4. Call `Workflow.explain()` on the restored value. Return one sorted-key JSON admission report, at most 16 MiB including the newline. A valid report can have an empty batch. The CLI discards the restored value without saving changes.
+
+Exit 0 indicates success. Wrong argument count returns 2. Invalid input or a mismatch returns 3. File, size and output errors return 4. Input failures produce no stdout. Status diagnostics use fixed messages. Reports expose identifiers, reasons and admission details. If an identifier contains a stored attempt UUID in canonical hyphenated form, including mixed case, `status` rejects the input with code 3 to keep that value out of the report.
+
+The byte limits apply to the CLI. The library's existing file API has its own trusted-input contract. A large plan can produce a checkpoint above the CLI limit. Use a host that can safely handle its size. Use stable local files and atomic saves since two separately opened files are not a transactional snapshot.
 
 ## State validation
 

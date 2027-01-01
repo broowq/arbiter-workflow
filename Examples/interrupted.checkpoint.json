@@ -1,0 +1,84 @@
+{
+  "jobs": [
+    {
+      "id": {
+        "goal": "package",
+        "project": "build",
+        "task": "compile"
+      },
+      "state": "running",
+      "token": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": {
+        "goal": "package",
+        "project": "build",
+        "task": "package"
+      },
+      "state": "queued"
+    },
+    {
+      "id": {
+        "goal": "guide",
+        "project": "docs",
+        "task": "draft"
+      },
+      "state": "queued"
+    },
+    {
+      "id": {
+        "goal": "guide",
+        "project": "docs",
+        "task": "review"
+      },
+      "state": "queued"
+    }
+  ],
+  "plan": {
+    "maxParallel": 2,
+    "scopes": [
+      {
+        "goal": "package",
+        "project": "build",
+        "tasks": [
+          {
+            "dependencies": [],
+            "id": "compile",
+            "priority": 90,
+            "wave": 0
+          },
+          {
+            "dependencies": [
+              "compile"
+            ],
+            "id": "package",
+            "priority": 0,
+            "wave": 1
+          }
+        ]
+      },
+      {
+        "goal": "guide",
+        "project": "docs",
+        "tasks": [
+          {
+            "dependencies": [],
+            "id": "draft",
+            "priority": 50,
+            "wave": 0
+          },
+          {
+            "dependencies": [
+              "draft"
+            ],
+            "id": "review",
+            "priority": 0,
+            "wave": 1
+          }
+        ]
+      }
+    ],
+    "version": 1
+  },
+  "version": 1
+}

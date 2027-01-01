@@ -1,6 +1,8 @@
 # Security and data handling
 
-The CLI reads one explicit local regular file, up to 16 MiB. It accepts task identifiers and scheduling metadata. It has no command field, subprocess runner, network client or account integration. A dry run starts from an all-queued plan. It never advances an existing checkpoint.
+The CLI reads an explicit local plan up to 16 MiB. The read-only `status` command also reads one matching local checkpoint up to 64 MiB. It restores in memory and prints a report up to 16 MiB. There is no subprocess runner, network client or account integration. No CLI command advances a checkpoint.
+
+Reports include project, goal and task IDs. Keep this output private if the identifiers are sensitive. `status` omits attempt tokens and uses fixed diagnostics. It rejects identifiers containing a stored attempt UUID. The example checkpoint uses a synthetic placeholder. Never submit real checkpoints in issue reports.
 
 Use local storage you control. Keep the parent directory private, avoid network mounts and give one writer exclusive ownership of each checkpoint. The library stores identifiers and attempt tokens in plain JSON. Never put secrets in identifiers. Checkpoints are trusted application data. Structural checks cannot authenticate their origin, detect a valid older copy or recover an external action that was never recorded.
 

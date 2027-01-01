@@ -106,8 +106,17 @@ public struct Workflow: Sendable {
     /// Validates a checkpoint and requires review of all interrupted attempts.
     public static func restore(from url: URL, matching plan: WorkflowPlan) throws -> Workflow {
         try requireLocalFile(url, allowMissing: false)
+        return try restore(readCheckpoint: { try Data(contentsOf: url) }, matching: plan)
+    }
+
+    /// Restores from bytes read by the CLI after it has enforced the input limit.
+    package static func restore(checkpointData: Data, matching plan: WorkflowPlan) throws -> Workflow {
+        try restore(readCheckpoint: { checkpointData }, matching: plan)
+    }
+
+    private static func restore(readCheckpoint: () throws -> Data, matching plan: WorkflowPlan) throws -> Workflow {
         var workflow = try Workflow(plan: plan)
-        let checkpoint = try StrictJSON.decode(Checkpoint.self, from: Data(contentsOf: url))
+        let checkpoint = try StrictJSON.decode(Checkpoint.self, from: readCheckpoint())
         guard checkpoint.version == 1 else {
             throw WorkflowStateError.unsupportedCheckpoint(checkpoint.version)
         }

@@ -12,6 +12,8 @@ case $1 in
 esac
 sample=$PWD/Examples/workflow.json
 pipeline=$PWD/Examples/pipeline.json
+status_tests=$PWD/Tests/CLI/status.py
+checkpoint=$PWD/Examples/interrupted.checkpoint.json
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/arbiter-workflow-cli.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
@@ -178,4 +180,5 @@ for name in ("missing.json", ".", "-", "https://example.invalid/workflow.json"):
     invoke(4, "explain", name)
 print("Explain smoke passed.")
 PYTHON
+python3 "$status_tests" "$binary" "$sample" "$checkpoint"
 printf '%s\n' 'CLI smoke passed.'
